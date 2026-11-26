@@ -17,6 +17,7 @@ export const LANGUAGE_PALETTE = {
   markdown:   { name: 'Markdown',     category: 'Documentation',            color: '#74b9ff', darkColor: '#4b8ec9' },
   rust:       { name: 'Rust',         category: 'Systems & Performance',    color: '#e67e22', darkColor: '#b35d10' },
   go:         { name: 'Go',           category: 'Concurrency & Services',   color: '#00cec9', darkColor: '#009794' },
+  kotlin:     { name: 'Kotlin / Gradle', category: 'Android & JVM Tooling', color: '#a855f7', darkColor: '#7e22ce' },
   c:          { name: 'C',            category: 'Low-Level Systems',        color: '#34495e', darkColor: '#1f2d3a' },
   cpp:        { name: 'C++',          category: 'High Performance Systems', color: '#e84393', darkColor: '#cf4675' },
   csharp:     { name: 'C#',           category: '.NET Framework',           color: '#2ed573', darkColor: '#1d9e52' },
@@ -53,14 +54,15 @@ const EXTENSION_MAP = {
   properties: 'yaml', env: 'yaml', cfg: 'yaml', ini: 'yaml',
   json: 'json',
   md: 'markdown', markdown: 'markdown', mdown: 'markdown',
-  // Systems
+  // Systems & JVM
   rs: 'rust',
   go: 'go',
+  kt: 'kotlin', kts: 'kotlin', gradle: 'kotlin',
   c: 'c', h: 'c',
   cpp: 'cpp', hpp: 'cpp', cc: 'cpp', cxx: 'cpp',
   cs: 'csharp',
-  sh: 'shell', bash: 'shell', zsh: 'shell',
-  yml: 'yaml', yaml: 'yaml'
+  sh: 'shell', bash: 'shell', zsh: 'shell', ps1: 'shell',
+  yml: 'yaml', yaml: 'yaml', toml: 'yaml'
 };
 
 export function isBinaryFile(filename) {
@@ -88,14 +90,18 @@ export function detectLanguage(filename) {
 
 export class GitHubService {
   constructor() {
-    this.token = localStorage.getItem('gitcity_token') || '';
+    const storage = typeof localStorage !== 'undefined' ? localStorage : null;
+    this.token = storage ? (storage.getItem('gitpie_token') || storage.getItem('gitcity_token') || '') : '';
   }
 
   setToken(token) {
     this.token = token.trim();
+    if (typeof localStorage === 'undefined') return;
     if (this.token) {
-      localStorage.setItem('gitcity_token', this.token);
+      localStorage.setItem('gitpie_token', this.token);
+      localStorage.removeItem('gitcity_token');
     } else {
+      localStorage.removeItem('gitpie_token');
       localStorage.removeItem('gitcity_token');
     }
   }
@@ -110,7 +116,7 @@ export class GitHubService {
 
   async fetchUserRepositories(username = 'sadmandied') {
     try {
-      const res = await fetch(`https://api.github.com/users/${username}/repos?per_page=100&sort=updated`, {
+      const res = await fetch(`https://api.github.com/users/${encodeURIComponent(username)}/repos?per_page=100&sort=updated`, {
         headers: this.getHeaders()
       });
       if (res.ok) {
@@ -128,18 +134,25 @@ export class GitHubService {
 
     // Default known repositories for sadmandied
     return [
-      { name: 'CoworkingSpaceBookingSystem', fullName: 'sadmandied/CoworkingSpaceBookingSystem', language: 'Java / JSP' },
-      { name: 'BloodDonationManagement', fullName: 'sadmandied/BloodDonationManagement', language: 'Java / SQL' },
+      { name: 'zen-tv', fullName: 'sadmandied/zen-tv', language: 'Java' },
+      { name: 'git-pie', fullName: 'sadmandied/git-pie', language: 'JavaScript' },
       { name: 'whatsapp-outreach-engine', fullName: 'sadmandied/whatsapp-outreach-engine', language: 'Python' },
-      { name: 'dead-noodles', fullName: 'sadmandied/dead-noodles', language: 'JavaScript' },
-      { name: 'terminal-dungeon', fullName: 'sadmandied/terminal-dungeon', language: 'JavaScript' },
-      { name: 'Sadman.Portfolio', fullName: 'sadmandied/Sadman.Portfolio', language: 'HTML / CSS' },
-      { name: 'git-pie', fullName: 'sadmandied/git-pie', language: 'JavaScript / HTML5' }
+      { name: 'BloodDonationManagement', fullName: 'sadmandied/BloodDonationManagement', language: 'Java' },
+      { name: 'dead-noodles', fullName: 'sadmandied/dead-noodles', language: 'HTML' },
+      { name: 'CoworkingSpaceBookingSystem', fullName: 'sadmandied/CoworkingSpaceBookingSystem', language: 'Java' }
     ];
   }
 
   async fetchRepository(repoSlug) {
-    const cleanSlug = repoSlug.replace(/^https?:\/\/github\.com\//, '').replace(/\/$/, '');
+    const cleanSlug = String(repoSlug || '')
+      .trim()
+      .replace(/^https?:\/\/github\.com\//, '')
+      .replace(/\.git$/, '')
+      .replace(/^\/+|\/+$/g, '');
+
+    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(cleanSlug)) {
+      throw new Error('Enter a repository in owner/repo format (e.g. sadmandied/git-pie).');
+    }
 
     try {
       const repoRes = await fetch(`https://api.github.com/repos/${cleanSlug}`, {
@@ -151,17 +164,23 @@ export class GitHubService {
           console.warn('API rate limit. Falling back to preset.');
           return this.getFallbackData(cleanSlug, true);
         }
+        if (repoRes.status === 404) {
+          throw new Error(`Repository "${cleanSlug}" was not found on GitHub.`);
+        }
         throw new Error(`Repository error: HTTP ${repoRes.status}`);
       }
 
       const repoData = await repoRes.json();
       const defaultBranch = repoData.default_branch || 'main';
 
-      const treeRes = await fetch(`https://api.github.com/repos/${cleanSlug}/git/trees/${defaultBranch}?recursive=1`, {
+      const treeRes = await fetch(`https://api.github.com/repos/${cleanSlug}/git/trees/${encodeURIComponent(defaultBranch)}?recursive=1`, {
         headers: this.getHeaders()
       });
 
       if (!treeRes.ok) {
+        if (treeRes.status === 403 || treeRes.status === 429) {
+          return this.getFallbackData(cleanSlug, true);
+        }
         throw new Error(`Tree fetch failed: HTTP ${treeRes.status}`);
       }
 
@@ -175,10 +194,13 @@ export class GitHubService {
         if (commitsRes.ok) commits = await commitsRes.json();
       } catch (e) {}
 
-      return this.processTreeData(cleanSlug, repoData, treeData.tree, commits);
+      return this.processTreeData(cleanSlug, repoData, treeData.tree || [], commits);
     } catch (err) {
-      console.warn('Online fetch failed:', err.message, '- falling back to preset');
-      return this.getFallbackData(cleanSlug, false);
+      if (err instanceof TypeError || /network|fetch/i.test(err.message)) {
+        console.warn('Network unavailable:', err.message, '- falling back to preset');
+        return this.getFallbackData(cleanSlug, false);
+      }
+      throw err;
     }
   }
 
@@ -202,7 +224,7 @@ export class GitHubService {
         if (parts.length > 0) folders.add(folder);
 
         const lang = detectLanguage(filename);
-        const size = item.size || Math.floor(Math.random() * 4000 + 300);
+        const size = typeof item.size === 'number' && item.size >= 0 ? item.size : 0;
         // Realistic text lines of code: ~35 bytes per line, capped to avoid binary distortion
         const loc = Math.max(4, Math.round(Math.min(size, 80000) / 35));
 
@@ -337,7 +359,11 @@ export class GitHubService {
   }
 
   getFallbackData(requestedSlug, isRateLimited = false) {
-    return this.getCoworkingSpaceDataset(isRateLimited);
+    const data = this.getCoworkingSpaceDataset(isRateLimited);
+    data.isFallback = true;
+    data.fallbackReason = isRateLimited ? 'rate-limit' : 'offline';
+    data.requestedSlug = requestedSlug;
+    return data;
   }
 
   getCoworkingSpaceDataset(isRateLimited = false) {

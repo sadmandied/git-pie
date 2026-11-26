@@ -686,6 +686,20 @@ button {
   background-color: var(--bg-subtle);
 }
 
+.ingredient-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  text-decoration: none;
+  color: inherit;
+  border-radius: 4px;
+}
+
+.ingredient-item:hover .file-name {
+  color: var(--accent-gold);
+}
+
 .ingredient-name-col {
   display: flex;
   flex-direction: column;

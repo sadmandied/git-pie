@@ -34,14 +34,23 @@ class GitPieApp {
     // 4. Load Sadman's Repositories into the Dropdown
     await this.loadUserRepositories();
 
-    // 5. Load Default Showcase Repository (CoworkingSpaceBookingSystem)
-    const defaultRepo = 'sadmandied/CoworkingSpaceBookingSystem';
+    // 5. Load requested (?repo=owner/name) or Default Showcase Repository
+    const urlRepo = new URLSearchParams(window.location.search).get('repo');
+    const defaultRepo = (urlRepo && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(urlRepo.trim()))
+      ? urlRepo.trim()
+      : 'sadmandied/CoworkingSpaceBookingSystem';
+    const repoInput = document.getElementById('repo-input');
+    if (repoInput) repoInput.value = defaultRepo;
     await this.analyzeRepository(defaultRepo);
   }
 
   async loadUserRepositories() {
     const listContainer = document.getElementById('repos-list');
-    listContainer.innerHTML = '<div style="padding: 12px; color: var(--ink-secondary); font-size: 0.82rem; text-align: center;">Loading Sadman\'s repositories...</div>';
+    listContainer.innerHTML = '';
+    const loadingMsg = document.createElement('div');
+    loadingMsg.style.cssText = 'padding: 12px; color: var(--ink-secondary); font-size: 0.82rem; text-align: center;';
+    loadingMsg.textContent = "Loading Sadman's repositories...";
+    listContainer.appendChild(loadingMsg);
 
     try {
       this.userRepos = await gitHubService.fetchUserRepositories('sadmandied');
@@ -56,13 +65,24 @@ class GitPieApp {
           item.classList.add('active');
         }
 
-        item.innerHTML = `
-          <div class="repo-item-main">
-            <span class="repo-item-star">★</span>
-            <span class="repo-item-name">${repo.name}</span>
-          </div>
-          <span class="repo-item-lang">${repo.language}</span>
-        `;
+        const mainDiv = document.createElement('div');
+        mainDiv.className = 'repo-item-main';
+
+        const star = document.createElement('span');
+        star.className = 'repo-item-star';
+        star.textContent = '★';
+
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'repo-item-name';
+        nameSpan.textContent = repo.name;
+
+        mainDiv.append(star, nameSpan);
+
+        const langSpan = document.createElement('span');
+        langSpan.className = 'repo-item-lang';
+        langSpan.textContent = repo.language;
+
+        item.append(mainDiv, langSpan);
 
         item.addEventListener('click', () => {
           document.querySelectorAll('.dropdown-repo-item').forEach(el => el.classList.remove('active'));
@@ -106,8 +126,13 @@ class GitPieApp {
       document.getElementById('recipe-repo-tag').textContent = `Repo: ${data.repoSlug}`;
 
       // Update dropdown label if matching
-      const shortName = repoSlug.includes('/') ? repoSlug.split('/')[1] : repoSlug;
+      const shortName = data.repoSlug.includes('/') ? data.repoSlug.split('/')[1] : data.repoSlug;
       document.getElementById('selected-repo-label').textContent = shortName;
+
+      if (data.isFallback) {
+        const reason = data.fallbackReason === 'rate-limit' ? 'GitHub API rate limit reached' : 'Offline mode';
+        this.showToast(`${reason} — showing preset showcase`);
+      }
 
       setTimeout(() => {
         this.showLoadingOverlay(false);
@@ -115,7 +140,7 @@ class GitPieApp {
 
     } catch (err) {
       console.error('Analysis failed:', err);
-      alert(`Repository analysis error: ${err.message}`);
+      this.showToast(err.message || 'Repository analysis failed');
       this.showLoadingOverlay(false);
     }
   }
@@ -261,7 +286,10 @@ class GitPieApp {
     listEl.innerHTML = '';
 
     if (!files || files.length === 0) {
-      listEl.innerHTML = '<li class="empty-hint">No source files available for this selection.</li>';
+      const empty = document.createElement('li');
+      empty.className = 'empty-hint';
+      empty.textContent = 'No source files available for this selection.';
+      listEl.appendChild(empty);
       return;
     }
 
@@ -270,7 +298,10 @@ class GitPieApp {
       : files;
 
     if (filtered.length === 0) {
-      listEl.innerHTML = `<li class="empty-hint">No files matching "${query}"</li>`;
+      const empty = document.createElement('li');
+      empty.className = 'empty-hint';
+      empty.textContent = `No files matching "${query}"`;
+      listEl.appendChild(empty);
       return;
     }
 
@@ -281,13 +312,37 @@ class GitPieApp {
       const fileName = file.path.split('/').pop();
       const dirPath = file.path.includes('/') ? file.path.substring(0, file.path.lastIndexOf('/')) : '';
 
-      li.innerHTML = `
-        <div class="ingredient-name-col">
-          <span class="file-name">${fileName}</span>
-          ${dirPath ? `<span class="file-dir">${dirPath}</span>` : ''}
-        </div>
-        <span class="file-loc">${file.loc.toLocaleString()} LOC</span>
-      `;
+      const nameCol = document.createElement('div');
+      nameCol.className = 'ingredient-name-col';
+
+      const fileSpan = document.createElement('span');
+      fileSpan.className = 'file-name';
+      fileSpan.textContent = fileName;
+      nameCol.appendChild(fileSpan);
+
+      if (dirPath) {
+        const dirSpan = document.createElement('span');
+        dirSpan.className = 'file-dir';
+        dirSpan.textContent = dirPath;
+        nameCol.appendChild(dirSpan);
+      }
+
+      const locSpan = document.createElement('span');
+      locSpan.className = 'file-loc';
+      locSpan.textContent = `${file.loc.toLocaleString()} LOC`;
+
+      if (typeof file.url === 'string' && file.url.startsWith('https://github.com/')) {
+        const link = document.createElement('a');
+        link.className = 'ingredient-link';
+        link.href = file.url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.title = `Open ${file.path} on GitHub`;
+        link.append(nameCol, locSpan);
+        li.appendChild(link);
+      } else {
+        li.append(nameCol, locSpan);
+      }
 
       listEl.appendChild(li);
     });
@@ -296,7 +351,9 @@ class GitPieApp {
       const more = document.createElement('li');
       more.className = 'ingredient-item';
       more.style.justifyContent = 'center';
-      more.innerHTML = `<em>...and ${filtered.length - 35} more files</em>`;
+      const em = document.createElement('em');
+      em.textContent = `...and ${filtered.length - 35} more files`;
+      more.appendChild(em);
       listEl.appendChild(more);
     }
   }
@@ -342,8 +399,12 @@ class GitPieApp {
     // 4. View Mode Selector (Languages / Folders / Files)
     document.querySelectorAll('.mode-pill').forEach(btn => {
       btn.addEventListener('click', () => {
-        document.querySelectorAll('.mode-pill').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.mode-pill').forEach(b => {
+          b.classList.remove('active');
+          b.setAttribute('aria-selected', 'false');
+        });
         btn.classList.add('active');
+        btn.setAttribute('aria-selected', 'true');
         this.currentMode = btn.getAttribute('data-mode');
         this.applyCurrentModeSlices();
       });
@@ -359,7 +420,7 @@ class GitPieApp {
     // 6. Copy Markdown Badge button
     document.getElementById('btn-copy-badge').addEventListener('click', () => {
       const repoSlug = this.currentData ? this.currentData.repoSlug : 'sadmandied/CoworkingSpaceBookingSystem';
-      const badgeMarkdown = `[![Visualized with GitPie](https://img.shields.io/badge/Visualized%20with-GitPie-1a1614?style=for-the-badge)](https://sadmandied.github.io/git-pie/)`;
+      const badgeMarkdown = `[![Visualized with GitPie](https://img.shields.io/badge/Visualized%20with-GitPie-1a1614?style=for-the-badge)](https://sadmandied.github.io/git-pie/?repo=${encodeURIComponent(repoSlug)})`;
       navigator.clipboard.writeText(badgeMarkdown).then(() => {
         this.showToast('Markdown Badge Copied to Clipboard!');
       });
